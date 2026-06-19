@@ -1,0 +1,231 @@
+-- Delta Light Version - Auto Target Switch on Death
+local RunService = game:GetService("RunService")
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local Camera = workspace.CurrentCamera
+local LocalPlayer = Players.LocalPlayer
+
+local lockedTarget = nil
+local isLocked = false
+local espList = {}
+local tpDistance = 3
+
+----------------------------------------------------------------
+-- GUI
+----------------------------------------------------------------
+local screenGui = Instance.new("ScreenGui")
+screenGui.ResetOnSpawn = false
+screenGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+local mainFrame = Instance.new("Frame")
+mainFrame.Size = UDim2.new(0, 200, 0, 130)
+mainFrame.Position = UDim2.new(1, -220, 0, 60)
+mainFrame.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+mainFrame.BackgroundTransparency = 0.5
+mainFrame.Parent = screenGui
+Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 6)
+
+local topBar = Instance.new("Frame")
+topBar.Size = UDim2.new(1, 0, 0, 24)
+topBar.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+topBar.Parent = mainFrame
+Instance.new("UICorner", topBar).CornerRadius = UDim.new(0, 6)
+
+local minimizeBtn = Instance.new("TextButton")
+minimizeBtn.Size = UDim2.new(0, 24, 0, 24)
+minimizeBtn.Position = UDim2.new(1, -26, 0, 0)
+minimizeBtn.BackgroundTransparency = 1
+minimizeBtn.Text = "−"
+minimizeBtn.TextColor3 = Color3.new(1,1,1)
+minimizeBtn.TextSize = 18
+minimizeBtn.Parent = topBar
+
+local content = Instance.new("Frame")
+content.Size = UDim2.new(1,0,1,-24)
+content.Position = UDim2.new(0,0,0,24)
+content.BackgroundTransparency = 1
+content.Parent = mainFrame
+
+local aimBtn = Instance.new("TextButton")
+aimBtn.Size = UDim2.new(0,180,0,36)
+aimBtn.Position = UDim2.new(0,10,0,8)
+aimBtn.BackgroundColor3 = Color3.fromRGB(60,60,60)
+aimBtn.Text = "RANDOM TRACKING"
+aimBtn.TextColor3 = Color3.new(1,1,1)
+aimBtn.Font = Enum.Font.GothamBold
+aimBtn.TextSize = 13
+aimBtn.Parent = content
+
+local maptalBtn = Instance.new("TextButton")
+maptalBtn.Size = UDim2.new(0,180,0,36)
+maptalBtn.Position = UDim2.new(0,10,0,52)
+maptalBtn.BackgroundColor3 = Color3.fromRGB(100,0,200)
+maptalBtn.Text = "맵탈"
+maptalBtn.TextColor3 = Color3.new(1,1,1)
+maptalBtn.Font = Enum.Font.GothamBold
+maptalBtn.TextSize = 13
+maptalBtn.Parent = content
+
+----------------------------------------------------------------
+-- 드래그 & 최소화
+----------------------------------------------------------------
+local dragging, dragStart, startPos
+minimizeBtn.MouseButton1Down:Connect(function(input)
+	dragging = true
+	dragStart = input.Position
+	startPos = mainFrame.Position
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+	if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+		local delta = input.Position - dragStart
+		mainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+	end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end
+end)
+
+local minimized = false
+minimizeBtn.MouseButton1Click:Connect(function()
+	minimized = not minimized
+	content.Visible = not minimized
+	mainFrame.Size = minimized and UDim2.new(0,200,0,24) or UDim2.new(0,200,0,130)
+	minimizeBtn.Text = minimized and "+" or "−"
+end)
+
+----------------------------------------------------------------
+-- 유틸 함수
+----------------------------------------------------------------
+local function getRandomTarget()
+	local myRoot = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+	if not myRoot then return nil end
+	
+	local candidates = {}
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= LocalPlayer and p.Character and p.Character:FindFirstChild("HumanoidRootPart") and 
+		   p.Character:FindFirstChild("Head") and p.Character:FindFirstChild("Humanoid") and 
+		   p.Character.Humanoid.Health > 0 then
+			table.insert(candidates, p)
+		end
+	end
+	if #candidates == 0 then return nil end
+	return candidates[math.random(1, #candidates)]
+end
+
+local function isValidTarget(target)
+	return target and target.Character and target.Character:FindFirstChild("Head") and 
+	       target.Character:FindFirstChild("HumanoidRootPart") and 
+	       target.Character:FindFirstChild("Humanoid") and target.Character.Humanoid.Health > 0
+end
+
+----------------------------------------------------------------
+-- ESP
+----------------------------------------------------------------
+local function createESP(plr)
+	if plr == LocalPlayer then return end
+	local box = Drawing.new("Quad")
+	box.Thickness = 2
+	box.Color = Color3.fromRGB(0, 100, 255)
+	box.Transparency = 1
+	espList[plr] = box
+end
+
+for _, p in ipairs(Players:GetPlayers()) do createESP(p) end
+Players.PlayerAdded:Connect(createESP)
+Players.PlayerRemoving:Connect(function(p)
+	if espList[p] then 
+		espList[p]:Remove() 
+		espList[p] = nil 
+	end
+end)
+
+----------------------------------------------------------------
+-- 메인 루프 (자동 타겟 변경 강화)
+----------------------------------------------------------------
+RunService.RenderStepped:Connect(function()
+	-- Anti Recoil
+	local cf = Camera.CFrame
+	Camera.CFrame = CFrame.new(cf.Position, cf.Position + cf.LookVector)
+
+	-- Auto Target Switching + Tracking
+	if isLocked then
+		-- 타겟이 죽거나 무효화되면 즉시 새 타겟으로 변경
+		if not isValidTarget(lockedTarget) then
+			lockedTarget = getRandomTarget()
+		end
+		
+		if lockedTarget and isValidTarget(lockedTarget) then
+			local tChar = lockedTarget.Character
+			local myChar = LocalPlayer.Character
+			
+			if myChar and myChar:FindFirstChild("HumanoidRootPart") then
+				local hrp = tChar.HumanoidRootPart
+				local head = tChar.Head
+				
+				-- 카메라 고정
+				Camera.CFrame = CFrame.new(Camera.CFrame.Position, head.Position)
+				
+				-- 뒤에서 텔레포트
+				local backPos = hrp.Position - (hrp.CFrame.LookVector * tpDistance)
+				myChar.HumanoidRootPart.CFrame = CFrame.new(backPos, hrp.Position)
+			end
+		end
+	end
+
+	-- ESP Update
+	for plr, box in pairs(espList) do
+		if plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") and plr.Character:FindFirstChild("Head") then
+			local root = Camera:WorldToViewportPoint(plr.Character.HumanoidRootPart.Position)
+			local head = Camera:WorldToViewportPoint(plr.Character.Head.Position + Vector3.new(0,0.5,0))
+			if root.Z > 0 and head.Z > 0 then
+				box.PointA = Vector2.new(root.X - 15, root.Y + 25)
+				box.PointB = Vector2.new(root.X + 15, root.Y + 25)
+				box.PointC = Vector2.new(head.X + 15, head.Y - 5)
+				box.PointD = Vector2.new(head.X - 15, head.Y - 5)
+				box.Visible = true
+			else
+				box.Visible = false
+			end
+		else
+			box.Visible = false
+		end
+	end
+end)
+
+----------------------------------------------------------------
+-- 버튼
+----------------------------------------------------------------
+aimBtn.MouseButton1Click:Connect(function()
+	isLocked = not isLocked
+	if isLocked then
+		lockedTarget = getRandomTarget()
+		if lockedTarget then
+			aimBtn.Text = "TRACKING: " .. lockedTarget.DisplayName
+			aimBtn.BackgroundColor3 = Color3.fromRGB(200, 0, 0)
+		end
+	else
+		lockedTarget = nil
+		aimBtn.Text = "RANDOM TRACKING"
+		aimBtn.BackgroundColor3 = Color3.fromRGB(60,60,60)
+	end
+end)
+
+maptalBtn.MouseButton1Click:Connect(function()
+	local myHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+	if not myHrp then return end
+	
+	local target = getRandomTarget()
+	if target and target.Character then
+		local tHrp = target.Character.HumanoidRootPart
+		local backPos = tHrp.Position - (tHrp.CFrame.LookVector * tpDistance)
+		myHrp.CFrame = CFrame.new(backPos, tHrp.Position)
+		
+		maptalBtn.Text = "TELEPORTED!"
+		task.wait(0.7)
+		maptalBtn.Text = "맵탈"
+	end
+end)
+
+print("Auto Target Switch on Death - Loaded")
